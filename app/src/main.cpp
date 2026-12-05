@@ -1,3 +1,4 @@
+#include "detection_worker.h"
 #include "darknetpp.h"
 #include "eospp.h"
 
@@ -32,19 +33,13 @@ int main(int argc, char **argv) try
         }
     }
 
+    // declared before eos so it is destroyed after the camera session is torn down
+    detection_worker worker(darkp);
+
     auto image_callback = [&](const std::uint8_t* p, int w, int h)
     {
-        bool bird = darkp.detect(p, w, h);
-        std::cout << (bird ? "BIRD!!!" : "NOT A BIRD!!!") << std::endl;
-
-        static int bird_count = 0;
-        if(bird)
-        {
-            std::cout << "\a";
-            cimg_library::CImg<std::uint8_t> bird_image(p,static_cast<std::uint32_t>(w),static_cast<std::uint32_t>(h),1,3,false);
-            bird_image.save( ("birds/bird" + std::to_string(++bird_count) + ".jpg").c_str() );
-        }
-
+        // detection runs on the worker thread so the live view never waits for it
+        worker.submit(p, w, h);
     };
 
     eospp eos;
@@ -65,7 +60,13 @@ int main(int argc, char **argv) try
         throw std::runtime_error("cannot run live view");
     }
 
+    worker.stop();
     eos.stop_live();
+
+    if(worker.failed())
+    {
+        return 2;
+    }
 
     return EXIT_SUCCESS;
 }

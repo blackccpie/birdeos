@@ -20,7 +20,14 @@ gui::~gui()
 
 void gui::display( const CImg<std::uint8_t>& image, int scale)
 {
-    m_display->resize(scale*image.width(),scale*image.height());
+    const int width = scale*image.width();
+    const int height = scale*image.height();
+
+    if(m_display->width() != width || m_display->height() != height)
+    {
+        m_display->resize(width,height);
+    }
+
     m_display->display(image);
     m_display->wait(1);
 }

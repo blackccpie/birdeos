@@ -224,6 +224,7 @@ bool eospp::start_live()
     gui g;
 
     int consecutive_failures = 0;
+    bool first_frame_done = false;
 
     while(!g.closed())
     {
@@ -233,13 +234,15 @@ bool eospp::start_live()
         if(err != EDS_ERR_OK)
         {
             // OBJECT_NOTREADY / DEVICE_BUSY are normal while live view spins up, but the
-            // camera needs idle time between attempts: a tight retry loop never succeeds
+            // camera needs idle time between attempts: a tight retry loop never succeeds.
+            // Once frames flow, a short pause is enough to keep the preview at camera rate.
             if(err != EDS_ERR_OBJECT_NOTREADY && err != EDS_ERR_DEVICE_BUSY)
             {
                 std::cout << "cannot download image, error: " << err << std::endl;
             }
 
-            std::this_thread::sleep_for(std::chrono::milliseconds(300));
+            std::this_thread::sleep_for(first_frame_done ? std::chrono::milliseconds(10)
+                                                         : std::chrono::milliseconds(300));
 
             if(++consecutive_failures >= 100)
             {
@@ -250,6 +253,7 @@ bool eospp::start_live()
         }
 
         consecutive_failures = 0;
+        first_frame_done = true;
 
         EdsVoid* ptr = nullptr;
         EdsUInt64 stream_len = 0;

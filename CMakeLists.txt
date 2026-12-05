@@ -11,11 +11,13 @@ add_definitions(-D__MACOS__)
 set (sources_list
     app/src/main.cpp
 
+    lib/src/detection_worker.cpp
     lib/src/gui.cpp
     lib/src/eospp.cpp
 )
 
 set (headers_list
+    lib/src/detection_worker.h
     lib/src/gui.h
     lib/src/eospp.h
 )
