@@ -31,6 +31,7 @@ target_include_directories(birdeos SYSTEM PRIVATE
 
     "/opt/X11/include"
 
+    "/usr/local/opt/jpeg/include"
     "/usr/local/include"
 )
 
@@ -43,6 +44,7 @@ target_link_directories(birdeos PRIVATE
 
     "/opt/X11/lib"
 
+    "/usr/local/opt/jpeg/lib"
     "/usr/local/lib"
 )
 
