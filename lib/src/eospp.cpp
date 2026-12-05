@@ -1,9 +1,11 @@
 #include "eospp.h"
 #include "gui.h"
 
+#include <chrono>
 #include <iostream>
 #include <jpeglib.h>
 #include <jerror.h>
+#include <thread>
 
 #define cimg_plugin <plugins/jpeg_buffer.h>
 #include <CImg.h>
@@ -54,13 +56,30 @@ EdsError eospp::handle_property_event(EdsPropertyEvent event, EdsPropertyID prop
 
 EdsError eospp::handle_state_event(EdsStateEvent event, EdsUInt32 parameter, EdsVoid* context)
 {
-	// TODO
+	// keep the camera awake while the live view runs
+	if(event == kEdsStateEvent_WillSoonShutDown && context)
+	{
+		auto* self = static_cast<eospp*>(context);
+		EdsSendCommand(self->m_camera, kEdsCameraCommand_ExtendShutDownTimer, 0);
+	}
+	(void)parameter;
 	return EDS_ERR_OK;
 }
 
 eospp::~eospp()
 {
-    //resume_live();
+    stop_live();
+
+    if(m_camera)
+    {
+        EdsCloseSession(m_camera);
+        m_camera = nullptr;
+    }
+
+    if(m_sdk_initialized)
+    {
+        EdsTerminateSDK();
+    }
 }
 
 bool eospp::init()
@@ -69,6 +88,7 @@ bool eospp::init()
 	EdsError err = EdsInitializeSDK();
 	if (err == EDS_ERR_OK)
     {
+        m_sdk_initialized = true;
         std::cout << "EDSK loaded successfully" << std::endl;
     }
     else
@@ -82,10 +102,10 @@ bool eospp::init()
 
 bool eospp::detect_camera()
 {
-    EdsCameraListRef list;
+    EdsCameraListRef list = nullptr;
     EdsError err = EdsGetCameraList(&list);
 
-    if(err != EDS_ERR_OK)
+    if(err != EDS_ERR_OK || !list)
     {
         std::cout << "cannot list cameras, error: " << err << std::endl;
         return false;
@@ -94,7 +114,20 @@ bool eospp::detect_camera()
     EdsUInt32 count = 0;
     err = EdsGetChildCount( list, &count );
 
+    if(err != EDS_ERR_OK)
+    {
+        std::cout << "cannot get camera count, error: " << err << std::endl;
+        EdsRelease(list);
+        return false;
+    }
+
     std::cout << "detected #" << count << " cameras" << std::endl;
+
+    if(count == 0)
+    {
+        EdsRelease(list);
+        return false;
+    }
 
     // get first camera retrieved
 	err = EdsGetChildAtIndex(list, 0, &m_camera);
@@ -118,18 +151,39 @@ bool eospp::start_live()
 	EdsError err = EdsSetObjectEventHandler(m_camera, kEdsObjectEvent_All, eospp::handle_object_event, nullptr);
 
 	// set event handler
-	err = EdsSetPropertyEventHandler(m_camera, kEdsPropertyEvent_All, eospp::handle_property_event, nullptr);
+	if(err == EDS_ERR_OK)
+    {
+        err = EdsSetPropertyEventHandler(m_camera, kEdsPropertyEvent_All, eospp::handle_property_event, nullptr);
+    }
 
-	// set event handler
-	err = EdsSetCameraStateEventHandler(m_camera, kEdsStateEvent_All, eospp::handle_state_event, nullptr);
+	// set event handler; `this` as context so the handler can extend the shutdown timer
+	if(err == EDS_ERR_OK)
+    {
+        err = EdsSetCameraStateEventHandler(m_camera, kEdsStateEvent_All, eospp::handle_state_event, this);
+    }
 
-    // open session with camera
-	err = EdsOpenSession(m_camera);
+	// open session with camera
+	if(err == EDS_ERR_OK)
+    {
+        err = EdsOpenSession(m_camera);
+    }
 
     if(err != EDS_ERR_OK)
     {
-        std::cout << "cannot open camera session, error: " << err << std::endl;
+        std::cout << "cannot start camera session, error: " << err << std::endl;
         return false;
+    }
+
+    m_session_opened = true;
+
+    // enable live view mode: some camera models (e.g. EOS R series) reject live view
+    // downloads with DEVICE_BUSY until Evf_Mode is set
+    EdsUInt32 evf_mode = 1;
+    EdsError evf_mode_err = EdsSetPropertyData(m_camera, kEdsPropID_Evf_Mode, 0, sizeof(evf_mode), &evf_mode);
+
+    if(evf_mode_err != EDS_ERR_OK)
+    {
+        std::cout << "cannot set live view mode, error: " << evf_mode_err << " (continuing)" << std::endl;
     }
 
     // start live view
@@ -169,52 +223,93 @@ bool eospp::start_live()
 
     gui g;
 
-    for(int i=0; i<1000; ++i)
+    int consecutive_failures = 0;
+
+    while(!g.closed())
     {
         // download live view image data.
         err = EdsDownloadEvfImage(m_camera, m_image);
 
         if(err != EDS_ERR_OK)
         {
-            std::cout << "cannot download image, error: " << err << std::endl;
-            //return false;
-        }
-        else
-        {
-            std::cout << "successfully downloaded image" << std::endl;
-
-            EdsVoid* ptr;
-            EdsUInt64 stream_len = 0;
-            err = EdsGetPointer(m_stream, &ptr);
-            err = EdsGetLength(m_stream, &stream_len);
-
-            if(m_image_callback)
+            // OBJECT_NOTREADY / DEVICE_BUSY are normal while live view spins up, but the
+            // camera needs idle time between attempts: a tight retry loop never succeeds
+            if(err != EDS_ERR_OBJECT_NOTREADY && err != EDS_ERR_DEVICE_BUSY)
             {
-                CImg<std::uint8_t> image;
-                image.load_jpeg_buffer(reinterpret_cast<std::uint8_t*>(ptr), stream_len);
-                m_image_callback( image.data(), image.width(), image.height() );
-
-                g.display( image, 1 );
+                std::cout << "cannot download image, error: " << err << std::endl;
             }
+
+            std::this_thread::sleep_for(std::chrono::milliseconds(300));
+
+            if(++consecutive_failures >= 100)
+            {
+                std::cout << "too many consecutive download failures, giving up" << std::endl;
+                return false;
+            }
+            continue;
         }
+
+        consecutive_failures = 0;
+
+        EdsVoid* ptr = nullptr;
+        EdsUInt64 stream_len = 0;
+        err = EdsGetPointer(m_stream, &ptr);
+
+        if(err == EDS_ERR_OK)
+        {
+            err = EdsGetLength(m_stream, &stream_len);
+        }
+
+        if(err != EDS_ERR_OK || !ptr || stream_len == 0)
+        {
+            std::cout << "cannot get live view stream data, error: " << err << std::endl;
+            continue;
+        }
+
+        cimg_library::CImg<std::uint8_t> image;
+        image.load_jpeg_buffer(reinterpret_cast<std::uint8_t*>(ptr), static_cast<std::uint32_t>(stream_len));
+
+        if(m_image_callback)
+        {
+            m_image_callback( image.data(), image.width(), image.height() );
+        }
+
+        if(g.closed())
+        {
+            break;
+        }
+
+        g.display( image, 1 );
     }
 
     return true;
 }
 
-bool eospp::resume_live()
+bool eospp::stop_live()
 {
-    EdsRelease(m_stream);
-	EdsRelease(m_image);
+    if(m_stream)
+    {
+        EdsRelease(m_stream);
+        m_stream = nullptr;
+    }
 
-    EdsUInt32 device;
-	EdsError err = EdsGetPropertyData(m_camera, kEdsPropID_Evf_OutputDevice, 0, sizeof(device), &device);
-	// PC live view ends if the PC is disconnected from the live view image output device.
-	if (err == EDS_ERR_OK)
-	{
-		device &= ~kEdsEvfOutputDevice_PC;
-		err = EdsSetPropertyData(m_camera, kEdsPropID_Evf_OutputDevice, 0, sizeof(device), &device);
-	}
+    if(m_image)
+    {
+        EdsRelease(m_image);
+        m_image = nullptr;
+    }
+
+    if(m_session_opened && m_camera)
+    {
+        EdsUInt32 device;
+        EdsError err = EdsGetPropertyData(m_camera, kEdsPropID_Evf_OutputDevice, 0, sizeof(device), &device);
+        // PC live view ends if the PC is disconnected from the live view image output device.
+        if (err == EDS_ERR_OK)
+        {
+            device &= static_cast<EdsUInt32>(~kEdsEvfOutputDevice_PC);
+            err = EdsSetPropertyData(m_camera, kEdsPropID_Evf_OutputDevice, 0, sizeof(device), &device);
+        }
+    }
 
     return true;
 }

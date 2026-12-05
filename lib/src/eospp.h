@@ -5,6 +5,7 @@
 #include <EDSDKTypes.h>
 #include <EDSDKErrors.h>
 
+#include <functional>
 #include <memory>
 #include <mutex>
 
@@ -17,7 +18,7 @@ public:
     bool init();
     bool detect_camera();
     bool start_live();
-    bool resume_live();
+    bool stop_live();
 
     void register_image_callback( t_image_callback image_callback)
     {
@@ -34,9 +35,11 @@ private:
     static bool m_output_device_set;
 
 private:
-    EdsCameraRef m_camera;
-    EdsStreamRef m_stream;
-    EdsEvfImageRef m_image;
+    EdsCameraRef m_camera = nullptr;
+    EdsStreamRef m_stream = nullptr;
+    EdsEvfImageRef m_image = nullptr;
+    bool m_sdk_initialized = false;
+    bool m_session_opened = false;
 
     t_image_callback m_image_callback;
 };
