@@ -1,13 +1,16 @@
 #include "detection_worker.h"
 
+#include "app_state.h"
 #include "log.h"
 
+#include <chrono>
 #include <exception>
 #include <iostream>
 #include <string>
 
-detection_worker::detection_worker(darknetpp& darkp)
+detection_worker::detection_worker(darknetpp& darkp, app_state& state)
     : m_darkp(darkp)
+    , m_state(state)
     , m_thread([this] { run(); })
 {
 }
@@ -25,6 +28,7 @@ void detection_worker::submit(const std::uint8_t* img, int w, int h)
         m_has_frame = true;
     }
 
+    m_state.frames_submitted.fetch_add(1);
     m_frame_ready.notify_one();
 }
 
@@ -48,6 +52,20 @@ bool detection_worker::failed() const
     return m_failed.load();
 }
 
+void detection_worker::save_snapshot(const cimg_library::CImg<std::uint8_t>& frame)
+{
+    const std::string path = "birds/snapshot" + std::to_string(++m_snapshot_count) + ".jpg";
+
+    if(frame.save(path.c_str()))
+    {
+        birdeos::log("snapshot saved " + path);
+    }
+    else
+    {
+        birdeos::log("cannot save snapshot " + path, true);
+    }
+}
+
 void detection_worker::run()
 {
     for(;;)
@@ -69,7 +87,32 @@ void detection_worker::run()
 
         try
         {
+            if(m_state.snapshot_requests.exchange(0) > 0)
+            {
+                save_snapshot(frame);
+            }
+
+            if(m_state.paused.load())
+            {
+                continue;
+            }
+
+            m_darkp.set_thresholds(m_state.bird_threshold.load(), m_state.log_threshold.load());
+
+            const auto started = std::chrono::steady_clock::now();
             const detection_result result = m_darkp.detect(frame.data(), frame.width(), frame.height());
+            const auto finished = std::chrono::steady_clock::now();
+
+            const float inference_ms = std::chrono::duration<float, std::milli>(finished - started).count();
+            m_state.last_inference_ms.store(inference_ms);
+
+            m_state.detections.fetch_add(1);
+            if(result.bird)
+            {
+                m_state.birds.fetch_add(1);
+            }
+
+            m_state.push_detection({birdeos::log_timestamp(), result.summary(), result.bird});
 
             std::string message = "objects: " + result.summary() + " -> ";
 

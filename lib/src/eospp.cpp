@@ -146,7 +146,7 @@ bool eospp::detect_camera()
     return status;
 }
 
-bool eospp::start_live()
+bool eospp::start_live(gui& window)
 {
     // set event handler
 	EdsError err = EdsSetObjectEventHandler(m_camera, kEdsObjectEvent_All, eospp::handle_object_event, nullptr);
@@ -222,12 +222,10 @@ bool eospp::start_live()
         return false;
     }
 
-    gui g;
-
     int consecutive_failures = 0;
     bool first_frame_done = false;
 
-    while(!g.closed())
+    while(!window.closed())
     {
         // download live view image data.
         err = EdsDownloadEvfImage(m_camera, m_image);
@@ -279,12 +277,7 @@ bool eospp::start_live()
             m_image_callback( image.data(), image.width(), image.height() );
         }
 
-        if(g.closed())
-        {
-            break;
-        }
-
-        g.display( image, 1 );
+        window.render( image );
     }
 
     return true;

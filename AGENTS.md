@@ -7,12 +7,14 @@ Automatic bird detection from a Canon EOS camera live view (EDSDK) using YOLOv3-
 - `mkdir -p build && cd build && cmake .. && make` — produces `build/birdeos`
 - C++20 required; `-Wall -Wconversion` are enabled, so conversion warnings are errors in practice
 - `-D__MACOS__` is defined in CMakeLists.txt; do not remove
-- Requires XQuartz: X11 headers/libs come from `/opt/X11` — configure fails without it
+- Requires SDL2 (`/usr/local/include/SDL2` + `libSDL2`, or `libsdl2-dev` on Linux) and OpenGL; XQuartz/X11 is no longer needed
+- CImg is compiled with `cimg_display=0` (no X11); the window is SDL2 + OpenGL 3.2 core
 - `build*` is gitignored; do not commit build artifacts
 
 ## Sources
 
 - CMake `sources_list` is an explicit list (`app/src/main.cpp`, `lib/src/detection_worker.cpp`, `lib/src/gui.cpp`, `lib/src/eospp.cpp`) — new `.cpp` files must be added to `CMakeLists.txt`
+- `lib/src/app_state.h` is the UI/worker contract: atomics for pause + thresholds + counters, mutex-protected ring buffers for recent detections and log lines
 - `darknetpp` is header-only (`lib/src/darknetpp.h`), no `.cpp`
 - `lib/src/log.h` is header-only: `birdeos::log(msg, error)` prints one timestamped line (`[YYYY-MM-DD HH:MM:SS.mmm]`) under a mutex, so capture- and worker-thread messages never interleave
 
@@ -21,6 +23,7 @@ Automatic bird detection from a Canon EOS camera live view (EDSDK) using YOLOv3-
 - `3rd_parties/EDSDK/` — EDSDK framework, linked via CMake `find_library` search path
 - `3rd_parties/darknet/` — `libdarknet.so` + `darknet.h` built from the `../darknet` clone (CPU, OpenCV off); must be on `DYLD_LIBRARY_PATH` at runtime. To refresh: build `../darknet` with `-DENABLE_OPENCV=OFF -DENABLE_CUDA=OFF`, copy the built `libdarknet.dylib` here as `libdarknet.so` (set its install name to the bare `libdarknet.so` via `install_name_tool -id` so `DYLD_LIBRARY_PATH` resolves it), and sync `darknet.h` from `../darknet/include/darknet.h`
 - `3rd_parties/CImg/` — header-only
+- `3rd_parties/imgui/` — Dear ImGui v1.93.1 (SDL2 + OpenGL3 backends), built as the separate `imgui` CMake target so project warning flags do not apply to it; only the files actually used are vendored
 - jpeg comes from Homebrew (`/usr/local/opt/jpeg`, keg-only) — paths wired in `CMakeLists.txt`
 
 ## Runtime
@@ -30,21 +33,31 @@ Automatic bird detection from a Canon EOS camera live view (EDSDK) using YOLOv3-
 - A connected EOS camera is required for live view: no camera → clean failure with exit code 2 (`no camera detected`)
 - Live view needs `kEdsPropID_Evf_Mode = 1` set before the output device — some models otherwise reject every download with `DEVICE_BUSY` (129)
 - `EDS_ERR_OBJECT_NOTREADY` (0xA102) / `DEVICE_BUSY` while live view spins up are transient, but the camera needs idle time between attempts: retry with a delay, a tight retry loop never succeeds (see `start_live`)
-- The GUI needs XQuartz running (`open -a XQuartz`); the app exits when the window is closed
+- The GUI is a native SDL2 window (no XQuartz/X11); the app exits when the window is closed or the **Quit** button is pressed
 - The live view loop runs until the GUI window is closed, then tears down the session (close + SDK terminate in `~eospp`); failures exit nonzero
+- `start.sh` is executable and is the intended launcher
 
 ## Bird detection (darknetpp)
 
 - `detect(const uint8_t*, int, int)` (live view buffer) or `detect(const string&)` (JPEG file) — return a `detection_result` where `bird` says whether a bird was found
 - Single-image test CLI: `./build/birdeos <image.jpg>` — no camera needed; prints one `objects: ... -> BIRD!!!`/`NOT A BIRD!!!` line, exit 0 = bird, 1 = no bird, 2 = error (usage, unreadable file)
 - Detection uses the public darknet API: `load_network_custom` once in the ctor, then `network_predict_image` (letters to net size internally) + `get_network_boxes` + `free_detections` per call — do NOT call per-frame network loading (the old `test_detector_image` path reloaded the 35 MB weights every frame)
-- A detection counts as a bird when COCO class 14 is the argmax class and prob ≥ threshold `BIRD_THRESH` = `0.05f` (`lib/src/darknetpp.h:14`), hier 0.5
-- `detect()` returns a `detection_result` (`bird` + `objects` with COCO names from `data/coco.names` via `get_metadata`): bird hits are listed at any confidence, other classes only above `LOG_THRESH` = `0.25f` so the low bird threshold does not flood the log
-- Detection runs on a worker thread (`lib/src/detection_worker.*`): the capture loop only publishes the newest frame and drops intermediate ones, so preview keeps camera rate (~17 fps) while inference runs at ~1–2 fps. Keep EDSDK/X11 calls on the capture thread and darknet calls on the worker — they are not thread-safe across threads
+- A detection counts as a bird when COCO class 14 is the argmax class and prob ≥ the bird threshold (`birdeos::default_bird_thresh` = `0.05f` in `lib/src/app_state.h`), hier 0.5; the threshold is settable at runtime from the GUI
+- `detect()` returns a `detection_result` (`bird` + `objects` with COCO names from `data/coco.names` via `get_metadata`): bird hits are listed at any confidence, other classes only above the log threshold (`birdeos::default_log_thresh` = `0.25f`, GUI slider) so the low bird threshold does not flood the log
+- Detection runs on a worker thread (`lib/src/detection_worker.*`): the capture loop only publishes the newest frame and drops intermediate ones, so preview keeps camera rate (~17 fps) while inference runs at ~1–2 fps. Keep EDSDK, SDL and OpenGL calls on the capture/UI thread and darknet calls on the worker — they are not thread-safe across threads
 - CImg stores pixels planar, not interleaved — code uses `permute_axes("cxyz")` before `copy_image_from_bytes` (which expects interleaved RGB); keep that conversion
+
+## GUI (Dear ImGui)
+
+- `lib/src/gui.*` — SDL2 window + OpenGL 3.2 core + Dear ImGui, all on the main thread. The loop calls `window.render(image)` once per captured frame, so the UI refresh rate equals the camera rate (~17 fps)
+- The JPEG frame is uploaded as a GL texture (`CImg` is planar, `permute_axes("cxyz")` makes it interleaved) and drawn with `ImGui::Image`, scaled to fit
+- Panels: live preview, pause-detection checkbox, bird/other-class threshold sliders, snapshot button, capture/detection rates, frame/detection/bird counters, inference time, recent-detections table, and a log pane mirroring `birdeos::log`
+- Controls are applied through `app_state`: the worker reads thresholds/pause/snapshot requests each iteration, so the UI never touches the network or the camera
+- `birdeos::set_log_sink` (in `lib/src/log.h`) mirrors every log line into the UI; the ring buffers cap memory (`max_recent` = 50, `max_log_lines` = 300)
+- `main` is a function-try-block: its `catch` runs **after** the locals are destroyed, and EDSDK threads can log during shutdown. The sink therefore holds a `weak_ptr<app_state>` (never a raw reference) — a dangling sink aborts the process with `mutex lock failed: Invalid argument`
 
 ## Entry point
 
-- `app/src/main.cpp` — sequence: create `birds/` → `darknetpp` ctor (loads network, throws if model files missing) → detection worker → callback → `eos.init()` → `detect_camera()` → `register_image_callback()` → `start_live()` → `worker.stop()` → `stop_live()`
+- `app/src/main.cpp` — sequence: create `birds/` → `app_state` + log sink → `darknetpp` ctor (loads network, throws if model files missing) → detection worker → callback → `eos.init()` → `detect_camera()` → `gui` window → `register_image_callback()` → `start_live(window)` → `worker.stop()` → `stop_live()`
 - Callback only publishes the frame to the detection worker; detection, the beep and `birds/birdN.jpg` saving run on the worker thread (counter is a worker member, resets per run)
 - Detection logs look like `[timestamp] objects: bird 0.46, person 0.62 -> BIRD!!! saved birds/bird1.jpg`; `nothing` means no box passed the thresholds

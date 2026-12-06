@@ -9,12 +9,15 @@
 #include <mutex>
 #include <thread>
 
-// Runs bird detection off the capture thread so the live view keeps its frame rate.
+struct app_state;
+
+// Runs bird detection off the capture/UI thread so the live view keeps its frame rate.
 // Only the newest frame is kept: while detection is busy, intermediate frames are dropped.
+// Thresholds, pause state and snapshot requests come from the GUI via app_state.
 class detection_worker
 {
 public:
-    explicit detection_worker(darknetpp& darkp);
+    detection_worker(darknetpp& darkp, app_state& state);
     ~detection_worker();
 
     detection_worker(const detection_worker&) = delete;
@@ -27,8 +30,10 @@ public:
 
 private:
     void run();
+    void save_snapshot(const cimg_library::CImg<std::uint8_t>& frame);
 
     darknetpp& m_darkp;
+    app_state& m_state;
 
     std::thread m_thread;
     std::mutex m_mutex;
@@ -40,6 +45,7 @@ private:
 
     std::atomic<bool> m_failed{false};
     int m_bird_count = 0;
+    int m_snapshot_count = 0;
 };
 
 #endif

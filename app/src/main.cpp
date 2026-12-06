@@ -1,9 +1,12 @@
+#include "app_state.h"
 #include "detection_worker.h"
 #include "darknetpp.h"
 #include "eospp.h"
+#include "gui.h"
 #include "log.h"
 
 #include <filesystem>
+#include <memory>
 #include <stdexcept>
 
 int main(int argc, char **argv) try
@@ -33,8 +36,23 @@ int main(int argc, char **argv) try
         }
     }
 
+    auto state = std::make_shared<app_state>();
+
+    // Mirror the console log into the GUI log pane. The sink is static and outlives
+    // main's locals (main is a function-try-block, so the catch runs after they are
+    // destroyed), therefore it only holds a weak reference: late callbacks such as
+    // EDSDK threads during shutdown must not touch a dead app_state.
+    const std::weak_ptr<app_state> weak_state = state;
+    birdeos::set_log_sink([weak_state](const std::string& line)
+    {
+        if(const auto alive = weak_state.lock())
+        {
+            alive->push_log(line);
+        }
+    });
+
     // declared before eos so it is destroyed after the camera session is torn down
-    detection_worker worker(darkp);
+    detection_worker worker(darkp, *state);
 
     auto image_callback = [&](const std::uint8_t* p, int w, int h)
     {
@@ -53,9 +71,15 @@ int main(int argc, char **argv) try
         throw std::runtime_error("no camera detected");
     }
 
+    gui window(*state);
+    if(!window.ok())
+    {
+        throw std::runtime_error("cannot create the GUI window");
+    }
+
     eos.register_image_callback( image_callback );
 
-    if(!eos.start_live())
+    if(!eos.start_live(window))
     {
         throw std::runtime_error("cannot run live view");
     }

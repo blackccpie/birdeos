@@ -1,9 +1,12 @@
 #ifndef DARKNETPP_H
 #define DARKNETPP_H
 
+#include "app_state.h"
+
 #include <darknet.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cstdint>
 #include <filesystem>
 #include <iomanip>
@@ -15,9 +18,7 @@
 #define cimg_use_jpeg
 #include <CImg.h>
 
-#define BIRD_THRESH 0.05f  // low on purpose: a bird only has to beat the other classes
 #define BIRD_CLASS 14      // 14 = bird in COCO
-#define LOG_THRESH 0.25f   // other classes are only reported above this confidence
 
 struct object_detection
 {
@@ -28,7 +29,7 @@ struct object_detection
 struct detection_result
 {
     bool bird = false;
-    // bird hits at any confidence, plus other classes above LOG_THRESH, best first
+    // bird hits at any confidence, plus other classes above the log threshold, best first
     std::vector<object_detection> objects;
 
     std::string summary() const
@@ -108,6 +109,13 @@ public:
     darknetpp(const darknetpp&) = delete;
     darknetpp& operator=(const darknetpp&) = delete;
 
+    // thresholds are driven from the GUI, which runs on another thread
+    void set_thresholds(float bird_threshold, float log_threshold)
+    {
+        m_bird_thresh.store(bird_threshold);
+        m_log_thresh.store(log_threshold);
+    }
+
     detection_result detect( const std::uint8_t* img, int w, int h )
     {
         cimg_library::CImg<std::uint8_t> image(img,static_cast<std::uint32_t>(w),static_cast<std::uint32_t>(h),1,3,false);
@@ -134,8 +142,11 @@ private:
         // letters the image to the network's input size internally
         network_predict_image( m_net, im );
 
+        const float bird_thresh = m_bird_thresh.load();
+        const float log_thresh = m_log_thresh.load();
+
         int detection_count = 0;
-        detection* detections = get_network_boxes(m_net, im.w, im.h, BIRD_THRESH, 0.5, nullptr, 1, &detection_count, 0);
+        detection* detections = get_network_boxes(m_net, im.w, im.h, bird_thresh, 0.5, nullptr, 1, &detection_count, 0);
 
         detection_result result;
 
@@ -157,8 +168,8 @@ private:
             result.bird = result.bird || is_bird;
 
             // bird hits are always listed; other classes only when reasonably
-            // confident, otherwise BIRD_THRESH floods the log with noise
-            if(is_bird || prob >= LOG_THRESH)
+            // confident, otherwise the low bird threshold floods the log with noise
+            if(is_bird || prob >= log_thresh)
             {
                 result.objects.push_back({class_name(best_class), prob});
             }
@@ -181,6 +192,9 @@ private:
     network* m_net = nullptr;
     int m_class_count = 0;
     metadata m_metadata{};
+
+    std::atomic<float> m_bird_thresh{birdeos::default_bird_thresh};
+    std::atomic<float> m_log_thresh{birdeos::default_log_thresh};
 };
 
 #endif
