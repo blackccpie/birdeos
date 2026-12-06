@@ -197,11 +197,19 @@ bool eospp::start_live(gui& window)
         return false;
     }
 
-    // wait for notification
-    std::unique_lock<std::mutex> lock( m_mutex );
-    if(!m_output_device_set)
+    // wait for notification. The lock is scoped to this block on purpose: EDSDK
+    // delivers property events on the main thread's run loop (pumped by SDL while
+    // rendering), so holding m_mutex here would make the handler deadlock against
+    // itself in the live view loop below. The timeout avoids a hang if the camera
+    // never sends the notification.
     {
-        m_output_device_condition.wait(lock);
+        std::unique_lock<std::mutex> lock( m_mutex );
+
+        if(!m_output_device_condition.wait_for(lock, std::chrono::seconds(5),
+                                               [] { return m_output_device_set; }))
+        {
+            birdeos::log("no live view output device notification, continuing anyway", true);
+        }
     }
 
     // create memory stream

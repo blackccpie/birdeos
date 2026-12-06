@@ -33,6 +33,7 @@ Automatic bird detection from a Canon EOS camera live view (EDSDK) using YOLOv3-
 - A connected EOS camera is required for live view: no camera → clean failure with exit code 2 (`no camera detected`)
 - Live view needs `kEdsPropID_Evf_Mode = 1` set before the output device — some models otherwise reject every download with `DEVICE_BUSY` (129)
 - `EDS_ERR_OBJECT_NOTREADY` (0xA102) / `DEVICE_BUSY` while live view spins up are transient, but the camera needs idle time between attempts: retry with a delay, a tight retry loop never succeeds (see `start_live`)
+- EDSDK delivers events on the **main thread's run loop** (`CMacPtpHelper::PollingEvent`), which SDL pumps inside `window.render()`. Never hold `eospp::m_mutex` (or any lock a handler takes) across the live view loop: the output-device `condition_variable` wait must be scoped to its own block, otherwise `handle_property_event` deadlocks against the main thread and the app freezes right after the first frame (check with `sample <pid> 1`) — the wait also has a 5 s timeout so a missing notification cannot hang startup
 - The GUI is a native SDL2 window (no XQuartz/X11); the app exits when the window is closed or the **Quit** button is pressed
 - The live view loop runs until the GUI window is closed, then tears down the session (close + SDK terminate in `~eospp`); failures exit nonzero
 - `start.sh` is executable and is the intended launcher
