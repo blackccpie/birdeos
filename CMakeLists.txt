@@ -18,6 +18,7 @@ set (sources_list
 
 set (headers_list
     lib/src/detection_worker.h
+    lib/src/log.h
     lib/src/gui.h
     lib/src/eospp.h
 )

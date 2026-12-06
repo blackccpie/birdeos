@@ -1,9 +1,9 @@
 #include "detection_worker.h"
 #include "darknetpp.h"
 #include "eospp.h"
+#include "log.h"
 
 #include <filesystem>
-#include <iostream>
 #include <stdexcept>
 
 int main(int argc, char **argv) try
@@ -18,9 +18,9 @@ int main(int argc, char **argv) try
     if(argc == 2)
     {
         // single-image detection test; exit code: 0 = bird found, 1 = no bird
-        const bool bird = darkp.detect(argv[1]);
-        std::cout << (bird ? "BIRD!!!" : "NOT A BIRD!!!") << std::endl;
-        return bird ? EXIT_SUCCESS : 1;
+        const detection_result result = darkp.detect(argv[1]);
+        birdeos::log("objects: " + result.summary() + " -> " + (result.bird ? "BIRD!!!" : "NOT A BIRD!!!"));
+        return result.bird ? EXIT_SUCCESS : 1;
     }
 
     // live view snapshots are saved here; it must exist before the first bird is detected
@@ -72,6 +72,6 @@ int main(int argc, char **argv) try
 }
 catch(const std::exception& e)
 {
-    std::cerr << e.what() << std::endl;
+    birdeos::log(e.what(), true);
     return 2;
 }

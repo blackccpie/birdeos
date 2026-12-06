@@ -3,16 +3,56 @@
 
 #include <darknet.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <filesystem>
+#include <iomanip>
+#include <sstream>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 #define cimg_use_jpeg
 #include <CImg.h>
 
-#define BIRD_THRESH 0.05f
-#define BIRD_CLASS 14 // 14 = bird in COCO
+#define BIRD_THRESH 0.05f  // low on purpose: a bird only has to beat the other classes
+#define BIRD_CLASS 14      // 14 = bird in COCO
+#define LOG_THRESH 0.25f   // other classes are only reported above this confidence
+
+struct object_detection
+{
+    std::string name;
+    float prob = 0.0f;
+};
+
+struct detection_result
+{
+    bool bird = false;
+    // bird hits at any confidence, plus other classes above LOG_THRESH, best first
+    std::vector<object_detection> objects;
+
+    std::string summary() const
+    {
+        if(objects.empty())
+        {
+            return "nothing";
+        }
+
+        std::ostringstream out;
+        out << std::fixed << std::setprecision(2);
+
+        for(std::size_t i = 0; i < objects.size(); ++i)
+        {
+            if(i > 0)
+            {
+                out << ", ";
+            }
+            out << objects[i].name << ' ' << objects[i].prob;
+        }
+
+        return out.str();
+    }
+};
 
 class darknetpp
 {
@@ -43,6 +83,13 @@ public:
         {
             throw std::runtime_error("network does not provide the bird class");
         }
+
+        // class names (data/coco.names) are only used for logging
+        m_metadata = get_metadata(const_cast<char*>("cfg/coco.data"));
+        if(!m_metadata.names || m_metadata.classes < m_class_count)
+        {
+            throw std::runtime_error("cannot load darknet class names");
+        }
     }
 
     ~darknetpp()
@@ -51,25 +98,30 @@ public:
         {
             free_network_ptr(m_net);
         }
+
+        if(m_metadata.names)
+        {
+            free_ptrs(reinterpret_cast<void**>(m_metadata.names), m_metadata.classes);
+        }
     }
 
     darknetpp(const darknetpp&) = delete;
     darknetpp& operator=(const darknetpp&) = delete;
 
-    bool detect( const std::uint8_t* img, int w, int h )
+    detection_result detect( const std::uint8_t* img, int w, int h )
     {
         cimg_library::CImg<std::uint8_t> image(img,static_cast<std::uint32_t>(w),static_cast<std::uint32_t>(h),1,3,false);
         return detect(image);
     }
 
-    bool detect( const std::string& filename )
+    detection_result detect( const std::string& filename )
     {
         cimg_library::CImg<std::uint8_t> image(filename.c_str());
         return detect(image);
     }
 
 private:
-    bool detect( cimg_library::CImg<std::uint8_t>& img )
+    detection_result detect( cimg_library::CImg<std::uint8_t>& img )
     {
         image im = make_image(img.width(),img.height(),3);
 
@@ -85,8 +137,9 @@ private:
         int detection_count = 0;
         detection* detections = get_network_boxes(m_net, im.w, im.h, BIRD_THRESH, 0.5, nullptr, 1, &detection_count, 0);
 
-        bool bird_found = false;
-        for(int i = 0; i < detection_count && !bird_found; ++i)
+        detection_result result;
+
+        for(int i = 0; i < detection_count; ++i)
         {
             // same semantics as the old test_detector_image call: the detection
             // counts as a bird when class 14 is the most probable class
@@ -98,17 +151,36 @@ private:
                     best_class = j;
                 }
             }
-            bird_found = (best_class == BIRD_CLASS);
+
+            const float prob = detections[i].prob[best_class];
+            const bool is_bird = (best_class == BIRD_CLASS);
+            result.bird = result.bird || is_bird;
+
+            // bird hits are always listed; other classes only when reasonably
+            // confident, otherwise BIRD_THRESH floods the log with noise
+            if(is_bird || prob >= LOG_THRESH)
+            {
+                result.objects.push_back({class_name(best_class), prob});
+            }
         }
 
         free_detections(detections, detection_count);
         free_image(im);
 
-        return bird_found;
+        std::sort(result.objects.begin(), result.objects.end(),
+                  [](const object_detection& a, const object_detection& b) { return a.prob > b.prob; });
+
+        return result;
+    }
+
+    const char* class_name(int index) const
+    {
+        return (index >= 0 && index < m_metadata.classes) ? m_metadata.names[index] : "unknown";
     }
 
     network* m_net = nullptr;
     int m_class_count = 0;
+    metadata m_metadata{};
 };
 
 #endif

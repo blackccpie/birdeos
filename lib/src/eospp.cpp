@@ -1,8 +1,9 @@
 #include "eospp.h"
 #include "gui.h"
 
+#include "log.h"
+
 #include <chrono>
-#include <iostream>
 #include <jpeglib.h>
 #include <jerror.h>
 #include <thread>
@@ -18,7 +19,7 @@ bool eospp::m_output_device_set = false;
 
 EdsError eospp::handle_object_event(EdsObjectEvent event, EdsBaseRef object, EdsVoid* context)
 {
-    std::cout << "object changed event!" << std::endl;
+    birdeos::log("object changed event!");
 
     // Object must be released
 	if(object)
@@ -37,7 +38,7 @@ EdsError eospp::handle_property_event(EdsPropertyEvent event, EdsPropertyID prop
 
 		if (property == kEdsPropID_Evf_OutputDevice)
 		{
-            std::cout << "output device event!" << std::endl;
+            birdeos::log("output device event!");
 
             {
                 std::unique_lock<std::mutex> lock( m_mutex );
@@ -89,11 +90,11 @@ bool eospp::init()
 	if (err == EDS_ERR_OK)
     {
         m_sdk_initialized = true;
-        std::cout << "EDSK loaded successfully" << std::endl;
+        birdeos::log("EDSDK loaded successfully");
     }
     else
     {
-        std::cerr << "cannot load EDSDK, error: " << err << std::endl;
+        birdeos::log("cannot load EDSDK, error: " + std::to_string(err), true);
         return false;
     }
 
@@ -107,7 +108,7 @@ bool eospp::detect_camera()
 
     if(err != EDS_ERR_OK || !list)
     {
-        std::cout << "cannot list cameras, error: " << err << std::endl;
+        birdeos::log("cannot list cameras, error: " + std::to_string(err), true);
         return false;
     }
 
@@ -116,12 +117,12 @@ bool eospp::detect_camera()
 
     if(err != EDS_ERR_OK)
     {
-        std::cout << "cannot get camera count, error: " << err << std::endl;
+        birdeos::log("cannot get camera count, error: " + std::to_string(err), true);
         EdsRelease(list);
         return false;
     }
 
-    std::cout << "detected #" << count << " cameras" << std::endl;
+    birdeos::log("detected #" + std::to_string(count) + " cameras");
 
     if(count == 0)
     {
@@ -136,7 +137,7 @@ bool eospp::detect_camera()
 
     if(err != EDS_ERR_OK)
     {
-        std::cout << "cannot retrieve first camera, error: " << err << std::endl;
+        birdeos::log("cannot retrieve first camera, error: " + std::to_string(err), true);
         status = false;
     }
 
@@ -170,7 +171,7 @@ bool eospp::start_live()
 
     if(err != EDS_ERR_OK)
     {
-        std::cout << "cannot start camera session, error: " << err << std::endl;
+        birdeos::log("cannot start camera session, error: " + std::to_string(err), true);
         return false;
     }
 
@@ -183,7 +184,7 @@ bool eospp::start_live()
 
     if(evf_mode_err != EDS_ERR_OK)
     {
-        std::cout << "cannot set live view mode, error: " << evf_mode_err << " (continuing)" << std::endl;
+        birdeos::log("cannot set live view mode, error: " + std::to_string(evf_mode_err) + " (continuing)", true);
     }
 
     // start live view
@@ -192,7 +193,7 @@ bool eospp::start_live()
 
     if(err != EDS_ERR_OK)
     {
-        std::cout << "cannot set live view's output device, error: " << err << std::endl;
+        birdeos::log("cannot set live view's output device, error: " + std::to_string(err), true);
         return false;
     }
 
@@ -208,7 +209,7 @@ bool eospp::start_live()
 
     if(err != EDS_ERR_OK)
     {
-        std::cout << "cannot create memory stream, error: " << err << std::endl;
+        birdeos::log("cannot create memory stream, error: " + std::to_string(err), true);
         return false;
     }
 
@@ -217,7 +218,7 @@ bool eospp::start_live()
 
     if(err != EDS_ERR_OK)
     {
-        std::cout << "cannot create image, error: " << err << std::endl;
+        birdeos::log("cannot create image, error: " + std::to_string(err), true);
         return false;
     }
 
@@ -238,7 +239,7 @@ bool eospp::start_live()
             // Once frames flow, a short pause is enough to keep the preview at camera rate.
             if(err != EDS_ERR_OBJECT_NOTREADY && err != EDS_ERR_DEVICE_BUSY)
             {
-                std::cout << "cannot download image, error: " << err << std::endl;
+                birdeos::log("cannot download image, error: " + std::to_string(err), true);
             }
 
             std::this_thread::sleep_for(first_frame_done ? std::chrono::milliseconds(10)
@@ -246,7 +247,7 @@ bool eospp::start_live()
 
             if(++consecutive_failures >= 100)
             {
-                std::cout << "too many consecutive download failures, giving up" << std::endl;
+                birdeos::log("too many consecutive download failures, giving up", true);
                 return false;
             }
             continue;
@@ -266,7 +267,7 @@ bool eospp::start_live()
 
         if(err != EDS_ERR_OK || !ptr || stream_len == 0)
         {
-            std::cout << "cannot get live view stream data, error: " << err << std::endl;
+            birdeos::log("cannot get live view stream data, error: " + std::to_string(err), true);
             continue;
         }
 

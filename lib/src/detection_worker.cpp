@@ -1,5 +1,7 @@
 #include "detection_worker.h"
 
+#include "log.h"
+
 #include <exception>
 #include <iostream>
 #include <string>
@@ -67,19 +69,33 @@ void detection_worker::run()
 
         try
         {
-            const bool bird = m_darkp.detect(frame.data(), frame.width(), frame.height());
-            std::cout << (bird ? "BIRD!!!" : "NOT A BIRD!!!") << std::endl;
+            const detection_result result = m_darkp.detect(frame.data(), frame.width(), frame.height());
 
-            if(bird)
+            std::string message = "objects: " + result.summary() + " -> ";
+
+            if(result.bird)
             {
-                std::cout << "\a";
-                frame.save( ("birds/bird" + std::to_string(++m_bird_count) + ".jpg").c_str() );
+                const std::string path = "birds/bird" + std::to_string(++m_bird_count) + ".jpg";
+                message += "BIRD!!! saved " + path;
+
+                if(!frame.save(path.c_str()))
+                {
+                    message += " (cannot write snapshot)";
+                }
+
+                birdeos::log(message);
+                std::cout << "\a" << std::flush;
+            }
+            else
+            {
+                message += "NOT A BIRD!!!";
+                birdeos::log(message);
             }
         }
         catch(const std::exception& e)
         {
             // keep the preview running; the app reports the failure on exit
-            std::cerr << e.what() << std::endl;
+            birdeos::log(e.what(), true);
             m_failed.store(true);
         }
     }
