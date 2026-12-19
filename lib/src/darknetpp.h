@@ -24,6 +24,12 @@ struct object_detection
 {
     std::string name;
     float prob = 0.0f;
+    bool bird = false;
+    // darknet box, normalized to the frame: center (x, y) and size (w, h) in [0, 1]
+    float x = 0.0f;
+    float y = 0.0f;
+    float w = 0.0f;
+    float h = 0.0f;
 };
 
 struct detection_result
@@ -171,7 +177,8 @@ private:
             // confident, otherwise the low bird threshold floods the log with noise
             if(is_bird || prob >= log_thresh)
             {
-                result.objects.push_back({class_name(best_class), prob});
+                const box& b = detections[i].bbox;
+                result.objects.push_back({class_name(best_class), prob, is_bird, b.x, b.y, b.w, b.h});
             }
         }
 

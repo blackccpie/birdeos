@@ -18,9 +18,11 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdio>
 #include <deque>
 #include <string>
 #include <utility>
+#include <vector>
 
 using cimg_library::CImg;
 
@@ -36,6 +38,7 @@ struct gui::impl
     bool imgui_initialized = false;
     bool ready = false;
     bool closed = false;
+    bool show_boxes = true;
 
     // preview texture
     GLuint texture = 0;
@@ -236,6 +239,61 @@ void gui::draw_preview()
     ImGui::SetCursorPos(ImVec2(cursor.x + (region.x - size.x) * 0.5f,
                                cursor.y + (region.y - size.y) * 0.5f));
     ImGui::Image(static_cast<ImTextureID>(s.texture), size);
+
+    if(!s.show_boxes)
+    {
+        return;
+    }
+
+    // Overlay the boxes of the latest completed detection. They come from a frame
+    // the worker saw slightly earlier than the live preview, so they trail the
+    // image by about one inference, which is fine for a nearly static camera.
+    const std::vector<overlay_box> boxes = s.state.overlay();
+    if(boxes.empty())
+    {
+        return;
+    }
+
+    const ImVec2 rect_min = ImGui::GetItemRectMin();
+    const ImVec2 rect_max = ImGui::GetItemRectMax();
+    const ImVec2 rect_size(rect_max.x - rect_min.x, rect_max.y - rect_min.y);
+
+    ImDrawList* draw_list = ImGui::GetWindowDrawList();
+
+    for(const overlay_box& box : boxes)
+    {
+        const float x0 = rect_min.x + (box.x - box.w * 0.5f) * rect_size.x;
+        const float y0 = rect_min.y + (box.y - box.h * 0.5f) * rect_size.y;
+        const float x1 = rect_min.x + (box.x + box.w * 0.5f) * rect_size.x;
+        const float y1 = rect_min.y + (box.y + box.h * 0.5f) * rect_size.y;
+
+        const ImVec2 top_left(std::clamp(x0, rect_min.x, rect_max.x), std::clamp(y0, rect_min.y, rect_max.y));
+        const ImVec2 bottom_right(std::clamp(x1, rect_min.x, rect_max.x), std::clamp(y1, rect_min.y, rect_max.y));
+
+        const ImU32 color = box.bird ? IM_COL32(70, 230, 110, 255) : IM_COL32(255, 180, 70, 255);
+        draw_list->AddRect(top_left, bottom_right, color, 0.0f, 2.0f);
+
+        char label[64];
+        std::snprintf(label, sizeof(label), "%s %.2f", box.name.c_str(), static_cast<double>(box.prob));
+
+        const ImVec2 text_size = ImGui::CalcTextSize(label);
+        ImVec2 text_pos(top_left.x + 3.0f, top_left.y + 2.0f);
+
+        // keep the tag inside the image
+        if(text_pos.x + text_size.x > rect_max.x)
+        {
+            text_pos.x = std::max(rect_min.x, rect_max.x - text_size.x - 2.0f);
+        }
+        if(text_pos.y + text_size.y > rect_max.y)
+        {
+            text_pos.y = std::max(rect_min.y, rect_max.y - text_size.y - 2.0f);
+        }
+
+        draw_list->AddRectFilled(ImVec2(text_pos.x - 2.0f, text_pos.y - 1.0f),
+                                 ImVec2(text_pos.x + text_size.x + 2.0f, text_pos.y + text_size.y + 1.0f),
+                                 IM_COL32(0, 0, 0, 150));
+        draw_list->AddText(text_pos, color, label);
+    }
 }
 
 void gui::draw_controls()
@@ -255,6 +313,8 @@ void gui::draw_controls()
     {
         s.state.paused.store(paused);
     }
+
+    ImGui::Checkbox("Show bounding boxes", &s.show_boxes);
 
     float bird_threshold = s.state.bird_threshold.load();
     if(ImGui::SliderFloat("Bird threshold", &bird_threshold, 0.01f, 0.90f, "%.2f"))

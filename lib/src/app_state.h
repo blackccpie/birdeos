@@ -6,6 +6,7 @@
 #include <deque>
 #include <mutex>
 #include <string>
+#include <vector>
 
 namespace birdeos
 {
@@ -18,6 +19,19 @@ struct detection_event
     std::string time;    // timestamp, e.g. "2026-12-06 15:21:32.848"
     std::string objects; // formatted list, e.g. "bird 0.46, person 0.62"
     bool bird = false;
+};
+
+// One box of the most recent detection, drawn over the live preview.
+// Coordinates are normalized to the detected frame: center (x, y), size (w, h).
+struct overlay_box
+{
+    std::string name;
+    float prob = 0.0f;
+    bool bird = false;
+    float x = 0.0f;
+    float y = 0.0f;
+    float w = 0.0f;
+    float h = 0.0f;
 };
 
 // Shared between the capture/UI thread and the detection worker.
@@ -71,10 +85,24 @@ struct app_state
         return m_logs;
     }
 
+    // bounding boxes of the latest completed detection (empty when nothing was found)
+    void set_overlay(std::vector<overlay_box> boxes)
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_overlay = std::move(boxes);
+    }
+
+    std::vector<overlay_box> overlay()
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        return m_overlay;
+    }
+
 private:
     std::mutex m_mutex;
     std::deque<detection_event> m_recent;
     std::deque<std::string> m_logs;
+    std::vector<overlay_box> m_overlay;
 };
 
 #endif

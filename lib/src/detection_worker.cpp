@@ -112,6 +112,15 @@ void detection_worker::run()
                 m_state.birds.fetch_add(1);
             }
 
+            std::vector<overlay_box> overlay;
+            overlay.reserve(result.objects.size());
+            for(const object_detection& object : result.objects)
+            {
+                overlay.push_back({object.name, object.prob, object.bird,
+                                   object.x, object.y, object.w, object.h});
+            }
+            m_state.set_overlay(std::move(overlay));
+
             m_state.push_detection({birdeos::log_timestamp(), result.summary(), result.bird});
 
             std::string message = "objects: " + result.summary() + " -> ";
