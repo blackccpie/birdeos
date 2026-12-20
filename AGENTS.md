@@ -1,6 +1,6 @@
 # birdeos AGENTS.md
 
-Automatic bird detection from a Canon EOS camera live view (EDSDK) using YOLOv3-tiny (darknet). No tests, lint, or CI — a successful build is the only verification.
+Automatic bird detection from a Canon EOS camera live view (EDSDK) using YOLOv3-tiny (darknet, CPU) or YOLOv5n on a Coral Edge TPU. No tests, lint, or CI — a successful build is the only verification.
 
 ## Build
 
@@ -10,12 +10,14 @@ Automatic bird detection from a Canon EOS camera live view (EDSDK) using YOLOv3-
 - Requires SDL2 (`/usr/local/include/SDL2` + `libSDL2`, or `libsdl2-dev` on Linux) and OpenGL; XQuartz/X11 is no longer needed
 - CImg is compiled with `cimg_display=0` (no X11); the window is SDL2 + OpenGL 3.2 core
 - `build*` is gitignored; do not commit build artifacts
+- Edge TPU support is macOS x86_64 only: run `scripts/setup_tpu.sh` once (Python 3.9 venv + pycoral + `models/yolov5n-int8_edgetpu_160.tflite`); `.tpu-venv/` and `models/` are gitignored
 
 ## Sources
 
-- CMake `sources_list` is an explicit list (`app/src/main.cpp`, `lib/src/detection_worker.cpp`, `lib/src/gui.cpp`, `lib/src/eospp.cpp`) — new `.cpp` files must be added to `CMakeLists.txt`
+- CMake `sources_list` is an explicit list (`app/src/main.cpp`, `lib/src/detection_worker.cpp`, `lib/src/tpu_detector.cpp`, `lib/src/gui.cpp`, `lib/src/eospp.cpp`) — new `.cpp` files must be added to `CMakeLists.txt`
 - `lib/src/app_state.h` is the UI/worker contract: atomics for pause + thresholds + counters, mutex-protected ring buffers for recent detections and log lines
-- `darknetpp` is header-only (`lib/src/darknetpp.h`), no `.cpp`
+- `lib/src/detection.h` is the backend contract (`detection_backend`, `detection_result`, `object_detection`); `darknetpp` and `tpu_detector` both implement it, so `detection_worker` and the GUI stay backend-agnostic
+- `darknetpp` is header-only (`lib/src/darknetpp.h`), no `.cpp`; `tpu_detector` has a `.cpp` and a Python sidecar in `lib/tpu/`
 - `lib/src/log.h` is header-only: `birdeos::log(msg, error)` prints one timestamped line (`[YYYY-MM-DD HH:MM:SS.mmm]`) under a mutex, so capture- and worker-thread messages never interleave
 
 ## Third-party bundles (do not move)
@@ -28,8 +30,9 @@ Automatic bird detection from a Canon EOS camera live view (EDSDK) using YOLOv3-
 
 ## Runtime
 
-- Run from the repo root: `darknetpp` loads the model once (ctor) via relative paths `cfg/coco.data`, `cfg/yolov3-tiny.cfg`, `data/yolov3-tiny.weights`; missing files throw at startup
-- `./start.sh` sets `DYLD_LIBRARY_PATH` then runs `./build/birdeos`; if running the binary directly, prepend `DYLD_LIBRARY_PATH=$PWD/3rd_parties/darknet`
+- Run from the repo root. The CPU backend loads its model once (ctor) via relative paths `cfg/coco.data`, `cfg/yolov3-tiny.cfg`, `data/yolov3-tiny.weights`; missing files throw at startup
+- Backend selection: `birdeos` uses the Edge TPU automatically when `.tpu-venv/bin/python` and `models/yolov5n-int8_edgetpu_160.tflite` exist; `--cpu` forces darknet, `--tpu` requires the TPU setup, and `--tpu-python PATH` / `--tpu-model PATH` override the defaults
+- `./start.sh` sets `DYLD_LIBRARY_PATH` then runs `./build/birdeos`; if running the binary directly, prepend `DYLD_LIBRARY_PATH=$PWD/3rd_parties/darknet` (the executable links `libdarknet` even in TPU mode)
 - A connected EOS camera is required for live view: no camera → clean failure with exit code 2 (`no camera detected`)
 - Live view needs `kEdsPropID_Evf_Mode = 1` set before the output device — some models otherwise reject every download with `DEVICE_BUSY` (129)
 - `EDS_ERR_OBJECT_NOTREADY` (0xA102) / `DEVICE_BUSY` while live view spins up are transient, but the camera needs idle time between attempts: retry with a delay, a tight retry loop never succeeds (see `start_live`)
@@ -38,15 +41,28 @@ Automatic bird detection from a Canon EOS camera live view (EDSDK) using YOLOv3-
 - The live view loop runs until the GUI window is closed, then tears down the session (close + SDK terminate in `~eospp`); failures exit nonzero
 - `start.sh` is executable and is the intended launcher
 
-## Bird detection (darknetpp)
+## Detection backends
 
-- `detect(const uint8_t*, int, int)` (live view buffer) or `detect(const string&)` (JPEG file) — return a `detection_result` where `bird` says whether a bird was found
-- Single-image test CLI: `./build/birdeos <image.jpg>` — no camera needed; prints one `objects: ... -> BIRD!!!`/`NOT A BIRD!!!` line, exit 0 = bird, 1 = no bird, 2 = error (usage, unreadable file)
-- Detection uses the public darknet API: `load_network_custom` once in the ctor, then `network_predict_image` (letters to net size internally) + `get_network_boxes` + `free_detections` per call — do NOT call per-frame network loading (the old `test_detector_image` path reloaded the 35 MB weights every frame)
-- A detection counts as a bird when COCO class 14 is the argmax class and prob ≥ the bird threshold (`birdeos::default_bird_thresh` = `0.05f` in `lib/src/app_state.h`), hier 0.5; the threshold is settable at runtime from the GUI
-- `detect()` returns a `detection_result` (`bird` + `objects` with COCO names from `data/coco.names` via `get_metadata`): bird hits are listed at any confidence, other classes only above the log threshold (`birdeos::default_log_thresh` = `0.25f`, GUI slider) so the low bird threshold does not flood the log
-- Detection runs on a worker thread (`lib/src/detection_worker.*`): the capture loop only publishes the newest frame and drops intermediate ones, so preview keeps camera rate (~17 fps) while inference runs at ~1–2 fps. Keep EDSDK, SDL and OpenGL calls on the capture/UI thread and darknet calls on the worker — they are not thread-safe across threads
-- CImg stores pixels planar, not interleaved — code uses `permute_axes("cxyz")` before `copy_image_from_bytes` (which expects interleaved RGB); keep that conversion
+- Both backends return the same `detection_result` (`bird` + `objects`): bird hits at any confidence above the bird threshold, other classes only above the log threshold (`birdeos::default_bird_thresh` = `0.05f`, `birdeos::default_log_thresh` = `0.25f` in `lib/src/app_state.h`, both settable from the GUI)
+- Single-image test CLI: `./build/birdeos [--cpu|--tpu] <image.jpg>` — no camera needed; prints one `objects: ... -> BIRD!!!`/`NOT A BIRD!!!` line, exit 0 = bird, 1 = no bird, 2 = error (usage, unreadable file, backend failure)
+- Detection runs on a worker thread (`lib/src/detection_worker.*`): the capture loop only publishes the newest frame and drops intermediate ones, so preview keeps camera rate (~17 fps). Keep EDSDK, SDL and OpenGL calls on the capture/UI thread and backend calls on the worker — they are not thread-safe across threads
+- `detection_worker` starts its thread in the constructor body, after the mutex/condition variable/mailbox members are initialized; starting it in the initializer list races with member construction (`mutex lock failed: Invalid argument`)
+
+### CPU backend (darknetpp)
+
+- `detect(const uint8_t*, int, int)` (live view buffer) or `detect(const string&)` (JPEG file)
+- Uses the public darknet API: `load_network_custom` once in the ctor, then `network_predict_image` (letters to net size internally) + `get_network_boxes` + `free_detections` per call — do NOT call per-frame network loading (the old `test_detector_image` path reloaded the 35 MB weights every frame)
+- A detection counts as a bird when COCO class 14 is the argmax class and prob ≥ the bird threshold, hier 0.5; other classes use `data/coco.names` via `get_metadata`
+- No NMS is applied after `get_network_boxes`, so low-threshold bird detections can appear as duplicate overlapping boxes
+
+### Edge TPU backend (tpu_detector)
+
+- macOS has no linkable TensorFlow Lite / libedgetpu C API (Coral ships Python wheels only), so `lib/src/tpu_detector.*` forks `lib/tpu/tpu_detector.py` as a sidecar and talks over stdin/stdout; the model stays loaded and one inference runs per frame
+- Protocol: app → sidecar `"<w> <h> <bird_threshold> <log_threshold>\n"` + planar RGB bytes; sidecar → app `"<count>\n"` + `"<name>\t<prob>\t<x>\t<y>\t<w>\t<h>\n"` lines. Boxes are normalized to the original frame (center + size); the app re-applies the bird/other-class thresholds
+- The sidecar uses the precompiled `yolov5n-int8_edgetpu_160.tflite` (uint8 `[1,160,160,3]` in, uint8 `[1,1575,85]` out): letterbox to 160×160, dequantize, per-class NMS at IoU 0.45, then map normalized canvas coords back to the frame. Steady inference is ~16 ms; first load is ~3 s, which happens once at startup
+- `scripts/setup_tpu.sh` creates `.tpu-venv` with Python 3.9 (`/usr/bin/python3`), installs `pycoral~=2.0` + `tflite-runtime` + `numpy<2` + Pillow, patches the throttled `libedgetpu.1.0.dylib` (Homebrew libusb path, ad-hoc codesign) into `pycoral/pybind/`, and downloads the model (checksum checked)
+- The sidecar inherits stderr, so Python tracebacks show on the terminal; a dead sidecar makes `detect()` throw and the worker sets `failed()` (the app reports it on exit)
+- Closing stdin makes the sidecar exit; `~tpu_detector` closes the pipe then `waitpid`s, so no orphan Python process is left behind
 
 ## GUI (Dear ImGui)
 
@@ -60,6 +76,6 @@ Automatic bird detection from a Canon EOS camera live view (EDSDK) using YOLOv3-
 
 ## Entry point
 
-- `app/src/main.cpp` — sequence: create `birds/` → `app_state` + log sink → `darknetpp` ctor (loads network, throws if model files missing) → detection worker → callback → `eos.init()` → `detect_camera()` → `gui` window → `register_image_callback()` → `start_live(window)` → `worker.stop()` → `stop_live()`
+- `app/src/main.cpp` — sequence: parse `--cpu`/`--tpu` options → create the selected backend (darknet ctor or TPU sidecar, both throw if their model/venv is missing) → `birds/` → `app_state` + log sink → detection worker → callback → `eos.init()` → `detect_camera()` → `gui` window → `register_image_callback()` → `start_live(window)` → `worker.stop()` → `stop_live()`
 - Callback only publishes the frame to the detection worker; detection, the beep and `birds/birdN.jpg` saving run on the worker thread (counter is a worker member, resets per run)
 - Detection logs look like `[timestamp] objects: bird 0.46, person 0.62 -> BIRD!!! saved birds/bird1.jpg`; `nothing` means no box passed the thresholds

@@ -39,13 +39,16 @@ set (sources_list
     app/src/main.cpp
 
     lib/src/detection_worker.cpp
+    lib/src/tpu_detector.cpp
     lib/src/gui.cpp
     lib/src/eospp.cpp
 )
 
 set (headers_list
     lib/src/app_state.h
+    lib/src/detection.h
     lib/src/detection_worker.h
+    lib/src/tpu_detector.h
     lib/src/log.h
     lib/src/gui.h
     lib/src/eospp.h
