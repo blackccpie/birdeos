@@ -6,7 +6,7 @@ The C++ app talks to this process over stdin/stdout:
   app -> sidecar:  "<w> <h> <bird_threshold> <log_threshold>\\n" + planar RGB bytes
   sidecar -> app:  "<count>\\n" + count lines of "<name>\\t<prob>\\t<x>\\t<y>\\t<w>\\t<h>\\n"
 
-It expects a YOLOv5-style EdgeTPU model (yolov5n-int8_edgetpu_160.tflite) with
+It expects a YOLOv5-style EdgeTPU model (yolov5s-int8_edgetpu_160.tflite) with
 a uint8 [1, 160, 160, 3] input and a uint8 [1, N, 85] output holding normalized
 xywh + objectness + 80 COCO classes. Boxes are returned normalized to the
 original frame (center x/y, width, height in [0, 1]). Diagnostics go to stderr.

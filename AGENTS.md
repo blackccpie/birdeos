@@ -1,6 +1,6 @@
 # birdeos AGENTS.md
 
-Automatic bird detection from a Canon EOS camera live view (EDSDK) using YOLOv3-tiny (darknet, CPU) or YOLOv5n on a Coral Edge TPU. No tests, lint, or CI — a successful build is the only verification.
+Automatic bird detection from a Canon EOS camera live view (EDSDK) using YOLOv3-tiny (darknet, CPU) or YOLOv5s on a Coral Edge TPU. No tests, lint, or CI — a successful build is the only verification.
 
 ## Build
 
@@ -10,7 +10,7 @@ Automatic bird detection from a Canon EOS camera live view (EDSDK) using YOLOv3-
 - Requires SDL2 (`/usr/local/include/SDL2` + `libSDL2`, or `libsdl2-dev` on Linux) and OpenGL; XQuartz/X11 is no longer needed
 - CImg is compiled with `cimg_display=0` (no X11); the window is SDL2 + OpenGL 3.2 core
 - `build*` is gitignored; do not commit build artifacts
-- Edge TPU support is macOS x86_64 only: run `scripts/setup_tpu.sh` once (Python 3.9 venv + pycoral + `models/yolov5n-int8_edgetpu_160.tflite`); `.tpu-venv/` and `models/` are gitignored
+- Edge TPU support is macOS x86_64 only: run `scripts/setup_tpu.sh` once (Python 3.9 venv + pycoral + `models/yolov5s-int8_edgetpu_160.tflite`); `.tpu-venv/` and `models/` are gitignored
 
 ## Sources
 
@@ -31,7 +31,7 @@ Automatic bird detection from a Canon EOS camera live view (EDSDK) using YOLOv3-
 ## Runtime
 
 - Run from the repo root. The CPU backend loads its model once (ctor) via relative paths `cfg/coco.data`, `cfg/yolov3-tiny.cfg`, `data/yolov3-tiny.weights`; missing files throw at startup
-- Backend selection: `birdeos` uses the Edge TPU automatically when `.tpu-venv/bin/python` and `models/yolov5n-int8_edgetpu_160.tflite` exist; `--cpu` forces darknet, `--tpu` requires the TPU setup, and `--tpu-python PATH` / `--tpu-model PATH` override the defaults
+- Backend selection: `birdeos` uses the Edge TPU automatically when `.tpu-venv/bin/python` and `models/yolov5s-int8_edgetpu_160.tflite` exist; `--cpu` forces darknet, `--tpu` requires the TPU setup, and `--tpu-python PATH` / `--tpu-model PATH` override the defaults
 - `./start.sh` sets `DYLD_LIBRARY_PATH` then runs `./build/birdeos`; if running the binary directly, prepend `DYLD_LIBRARY_PATH=$PWD/3rd_parties/darknet` (the executable links `libdarknet` even in TPU mode)
 - A connected EOS camera is required for live view: no camera → clean failure with exit code 2 (`no camera detected`)
 - Live view needs `kEdsPropID_Evf_Mode = 1` set before the output device — some models otherwise reject every download with `DEVICE_BUSY` (129)
@@ -59,7 +59,7 @@ Automatic bird detection from a Canon EOS camera live view (EDSDK) using YOLOv3-
 
 - macOS has no linkable TensorFlow Lite / libedgetpu C API (Coral ships Python wheels only), so `lib/src/tpu_detector.*` forks `lib/tpu/tpu_detector.py` as a sidecar and talks over stdin/stdout; the model stays loaded and one inference runs per frame
 - Protocol: app → sidecar `"<w> <h> <bird_threshold> <log_threshold>\n"` + planar RGB bytes; sidecar → app `"<count>\n"` + `"<name>\t<prob>\t<x>\t<y>\t<w>\t<h>\n"` lines. Boxes are normalized to the original frame (center + size); the app re-applies the bird/other-class thresholds
-- The sidecar uses the precompiled `yolov5n-int8_edgetpu_160.tflite` (uint8 `[1,160,160,3]` in, uint8 `[1,1575,85]` out): letterbox to 160×160, dequantize, per-class NMS at IoU 0.45, then map normalized canvas coords back to the frame. Steady inference is ~16 ms; first load is ~3 s, which happens once at startup
+- The sidecar uses the precompiled `yolov5s-int8_edgetpu_160.tflite` (uint8 `[1,160,160,3]` in, uint8 `[1,1575,85]` out): letterbox to 160×160, dequantize, per-class NMS at IoU 0.45, then map normalized canvas coords back to the frame. Steady inference is ~19 ms; first load is ~3 s, which happens once at startup
 - `scripts/setup_tpu.sh` creates `.tpu-venv` with Python 3.9 (`/usr/bin/python3`), installs `pycoral~=2.0` + `tflite-runtime` + `numpy<2` + Pillow, patches the throttled `libedgetpu.1.0.dylib` (Homebrew libusb path, ad-hoc codesign) into `pycoral/pybind/`, and downloads the model (checksum checked)
 - The sidecar inherits stderr, so Python tracebacks show on the terminal; a dead sidecar makes `detect()` throw and the worker sets `failed()` (the app reports it on exit)
 - Closing stdin makes the sidecar exit; `~tpu_detector` closes the pipe then `waitpid`s, so no orphan Python process is left behind

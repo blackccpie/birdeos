@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Sets up the Coral Edge TPU inference environment used by the tpu-inference branch:
 #   .tpu-venv/                                          Python 3.9 venv + pycoral/tflite-runtime
-#   models/yolov5n-int8_edgetpu_160.tflite              TPU-compiled YOLOv5n (COCO, 160x160)
+#   models/yolov5s-int8_edgetpu_160.tflite              TPU-compiled YOLOv5s (COCO, 160x160)
 #
 # macOS has no linkable libedgetpu C API (Coral only ships Python wheels), so the app
 # runs lib/tpu/tpu_detector.py as a sidecar through .tpu-venv/bin/python.
@@ -9,10 +9,10 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 VENV="${ROOT}/.tpu-venv"
-MODEL="${ROOT}/models/yolov5n-int8_edgetpu_160.tflite"
+MODEL="${ROOT}/models/yolov5s-int8_edgetpu_160.tflite"
 
-MODEL_URL="https://github.com/jveitchmichaelis/edgetpu-yolo/raw/main/yolov5n-int8_edgetpu_160.tflite"
-MODEL_SHA256="28135adc6954f9cb22c487c4c0b2c684bd686f9c8da27e224d18e6597a49957a"
+MODEL_URL="https://github.com/jveitchmichaelis/edgetpu-yolo/raw/main/yolov5s-int8_edgetpu_160.tflite"
+MODEL_SHA256="222114952119c1f118295163c4842d38637d7a294617a6c0b7009a29a9df6d13"
 RUNTIME_URL="https://github.com/google-coral/libedgetpu/releases/download/release-grouper/edgetpu_runtime_20221024.zip"
 
 if [[ "$(uname -s)" != "Darwin" || "$(uname -m)" != "x86_64" ]]; then

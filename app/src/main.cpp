@@ -17,7 +17,7 @@
 namespace
 {
 constexpr const char* default_tpu_python = ".tpu-venv/bin/python";
-constexpr const char* default_tpu_model = "models/yolov5n-int8_edgetpu_160.tflite";
+constexpr const char* default_tpu_model = "models/yolov5s-int8_edgetpu_160.tflite";
 constexpr const char* tpu_script = "lib/tpu/tpu_detector.py";
 
 struct options
