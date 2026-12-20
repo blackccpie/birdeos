@@ -2,6 +2,7 @@
 #define DARKNETPP_H
 
 #include "app_state.h"
+#include "detection.h"
 
 #include <darknet.h>
 
@@ -9,8 +10,6 @@
 #include <atomic>
 #include <cstdint>
 #include <filesystem>
-#include <iomanip>
-#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -20,48 +19,7 @@
 
 #define BIRD_CLASS 14      // 14 = bird in COCO
 
-struct object_detection
-{
-    std::string name;
-    float prob = 0.0f;
-    bool bird = false;
-    // darknet box, normalized to the frame: center (x, y) and size (w, h) in [0, 1]
-    float x = 0.0f;
-    float y = 0.0f;
-    float w = 0.0f;
-    float h = 0.0f;
-};
-
-struct detection_result
-{
-    bool bird = false;
-    // bird hits at any confidence, plus other classes above the log threshold, best first
-    std::vector<object_detection> objects;
-
-    std::string summary() const
-    {
-        if(objects.empty())
-        {
-            return "nothing";
-        }
-
-        std::ostringstream out;
-        out << std::fixed << std::setprecision(2);
-
-        for(std::size_t i = 0; i < objects.size(); ++i)
-        {
-            if(i > 0)
-            {
-                out << ", ";
-            }
-            out << objects[i].name << ' ' << objects[i].prob;
-        }
-
-        return out.str();
-    }
-};
-
-class darknetpp
+class darknetpp : public detection_backend
 {
 public:
     darknetpp()
@@ -116,26 +74,26 @@ public:
     darknetpp& operator=(const darknetpp&) = delete;
 
     // thresholds are driven from the GUI, which runs on another thread
-    void set_thresholds(float bird_threshold, float log_threshold)
+    void set_thresholds(float bird_threshold, float log_threshold) override
     {
         m_bird_thresh.store(bird_threshold);
         m_log_thresh.store(log_threshold);
     }
 
-    detection_result detect( const std::uint8_t* img, int w, int h )
+    detection_result detect( const std::uint8_t* img, int w, int h ) override
     {
         cimg_library::CImg<std::uint8_t> image(img,static_cast<std::uint32_t>(w),static_cast<std::uint32_t>(h),1,3,false);
-        return detect(image);
+        return detect_image(image);
     }
 
-    detection_result detect( const std::string& filename )
+    detection_result detect( const std::string& filename ) override
     {
         cimg_library::CImg<std::uint8_t> image(filename.c_str());
-        return detect(image);
+        return detect_image(image);
     }
 
 private:
-    detection_result detect( cimg_library::CImg<std::uint8_t>& img )
+    detection_result detect_image( cimg_library::CImg<std::uint8_t>& img )
     {
         image im = make_image(img.width(),img.height(),3);
 

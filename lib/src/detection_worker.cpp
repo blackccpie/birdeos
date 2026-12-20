@@ -8,11 +8,13 @@
 #include <iostream>
 #include <string>
 
-detection_worker::detection_worker(darknetpp& darkp, app_state& state)
-    : m_darkp(darkp)
+detection_worker::detection_worker(detection_backend& backend, app_state& state)
+    : m_backend(backend)
     , m_state(state)
-    , m_thread([this] { run(); })
 {
+    // start the thread after every member (mutex, condition variable, mailbox)
+    // is constructed; otherwise it can lock an uninitialized mutex
+    m_thread = std::thread([this] { run(); });
 }
 
 detection_worker::~detection_worker()
@@ -97,10 +99,10 @@ void detection_worker::run()
                 continue;
             }
 
-            m_darkp.set_thresholds(m_state.bird_threshold.load(), m_state.log_threshold.load());
+            m_backend.set_thresholds(m_state.bird_threshold.load(), m_state.log_threshold.load());
 
             const auto started = std::chrono::steady_clock::now();
-            const detection_result result = m_darkp.detect(frame.data(), frame.width(), frame.height());
+            const detection_result result = m_backend.detect(frame.data(), frame.width(), frame.height());
             const auto finished = std::chrono::steady_clock::now();
 
             const float inference_ms = std::chrono::duration<float, std::milli>(finished - started).count();

@@ -1,7 +1,10 @@
 #ifndef DETECTION_WORKER_H
 #define DETECTION_WORKER_H
 
-#include "darknetpp.h"
+#include "detection.h"
+
+#define cimg_use_jpeg
+#include <CImg.h>
 
 #include <atomic>
 #include <condition_variable>
@@ -17,7 +20,7 @@ struct app_state;
 class detection_worker
 {
 public:
-    detection_worker(darknetpp& darkp, app_state& state);
+    detection_worker(detection_backend& backend, app_state& state);
     ~detection_worker();
 
     detection_worker(const detection_worker&) = delete;
@@ -32,7 +35,7 @@ private:
     void run();
     void save_snapshot(const cimg_library::CImg<std::uint8_t>& frame);
 
-    darknetpp& m_darkp;
+    detection_backend& m_backend;
     app_state& m_state;
 
     std::thread m_thread;
